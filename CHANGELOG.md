@@ -6,13 +6,18 @@ All notable changes to mssql-native are documented here. The format follows
 
 ## Unreleased
 
+## 0.4.3 — 2026-12-04
+
+The pool drops connections whose session ended while they were idle
+(dbwire's `IdleCheck`, #87); dbwire 0.9.13.
+
 ### Fixed
 
 - The pool no longer hands out a connection whose session ended while it was idle (`KILL`, a server restart, a
   dropped connection), which failed the borrower's first statement unless it had been idle longer than
   `pool_ping_after_idle`. `Connection.idleConnectionAlive()` implements dbwire's `IdleCheck`
   (buggins/dbwire#102): the server sends nothing unasked to an idle session, so any data or the end of the stream
-  closes the connection, and the pool opens another one. The check doesn't wait for the server (#87).
+  closes the connection, and the pool opens another one. The check doesn't wait for the server (#87, PR #88).
 
 ### Changed
 
