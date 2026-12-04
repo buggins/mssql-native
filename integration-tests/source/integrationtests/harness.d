@@ -73,6 +73,7 @@ immutable TestCase[] allTests = [
     TestCase("fatal errors close the connection", &testFatalError, true),
     TestCase("URL and ADO connection strings", &testConnectionStrings, true),
     TestCase("connection pool", &testPool, true),
+    TestCase("a pooled connection killed while idle is dropped", &testPoolKilledWhileIdle, true),
     TestCase("struct mapping", &testStructMapping, true),
     TestCase("inserting many structs", &testInsertMany, true),
     TestCase("sql_variant", &testSqlVariant, true),
