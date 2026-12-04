@@ -6,6 +6,19 @@ All notable changes to mssql-native are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- The pool no longer hands out a connection whose session ended while it was idle (`KILL`, a server restart, a
+  dropped connection), which failed the borrower's first statement unless it had been idle longer than
+  `pool_ping_after_idle`. `Connection.idleConnectionAlive()` implements dbwire's `IdleCheck`
+  (buggins/dbwire#102): the server sends nothing unasked to an idle session, so any data or the end of the stream
+  closes the connection, and the pool opens another one. The check doesn't wait for the server (#87).
+
+### Changed
+
+- Requires dbwire `~>0.9.13`: its vibe.d transport reports the end of the stream to the check
+  (buggins/dbwire#120).
+
 ## 0.4.2 — 2026-11-27
 
 Two command timeout fixes: a cancel that can't be sent is reported, and the

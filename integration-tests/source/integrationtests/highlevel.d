@@ -94,6 +94,43 @@ private void testPoolFinalizer(ConnectionPool pool)
     enforce(pool.activeConnections == activeBefore + 2, "the collected connection stays checked out");
 }
 
+/// A pooled connection whose session was killed while idle is dropped when taken, before the first statement (#87).
+void testPoolKilledWhileIdle()
+{
+    import core.thread : Thread;
+
+    auto pool = new ConnectionPool(serverAdoString("Max Pool Size=1"));
+    scope (exit)
+        pool.close();
+    Connection killed;
+    string spid;
+    {
+        auto c = pool.lockConnection();
+        killed = c.connection;
+        spid = scalar(c.connection, "SELECT @@SPID");
+    }
+    enforce(pool.idleConnections == 1, "returned");
+    auto admin = connectToServer();
+    scope (exit)
+        admin.close();
+    admin.exec("KILL " ~ spid);
+    bool gone;
+    foreach (i; 0 .. 200) // until the session is gone
+    {
+        gone = scalar(admin, "SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE session_id = " ~ spid) == "0";
+        if (gone)
+            break;
+        Thread.sleep(50.msecs);
+    }
+    enforce(gone, "the killed session is still there after 10 s");
+    // The server closed the socket when it ended the session; give the end of the stream time to arrive. (A retry
+    // loop can't be used: a failing statement would close the connection, so the test would pass without the check.)
+    Thread.sleep(2.seconds);
+    auto c = pool.lockConnection();
+    enforce(c.connection !is killed, "the killed connection was handed out");
+    enforce(scalar(c.connection, "SELECT 1") == "1", "the new connection works");
+}
+
 /// The pool reuses connections, resets their sessions, waits for a free one, and drops broken ones.
 void testPool()
 {

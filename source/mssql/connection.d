@@ -19,7 +19,7 @@ License:   $(LINK2 https://www.boost.org/LICENSE_1_0.txt, Boost License 1.0).
 module mssql.connection;
 
 import dbwire.client.hosts : connectFirst, orderHosts;
-import dbwire.client.pool : Poolable;
+import dbwire.client.pool : IdleCheck, Poolable;
 import core.thread : Thread;
 import core.time : Duration, MonoTime;
 import dbwire.io.backend : IoBackend, IoLock, backendFor, waitForData;
@@ -51,7 +51,7 @@ One request at a time: a `QueryResult` keeps the connection busy until all its
 rows are read or it is closed. The connection is not thread-safe. Call `close`
 when done; the garbage collector does not close it.
 +/
-final class Connection : Poolable
+final class Connection : Poolable, IdleCheck
 {
     package enum State
     {
@@ -797,6 +797,43 @@ final class Connection : Poolable
         transactionDescriptor = 0;
         currentDatabase = loginDatabase;
         currentLanguage = loginLanguage;
+    }
+
+    /++
+    For the connection pool (dbwire's `IdleCheck`): whether this idle
+    connection is still usable, without waiting for the server.
+
+    Returns: false if it must not be used; the pool then closes and drops it.
+    The server sends nothing unasked to an idle session, so any data, the end
+    of the stream (a `KILL`, a restart, a dropped connection) or a broken
+    stream means the session is gone, and the connection is closed here
+    (#87). A closed or busy connection gives false too, as does a fiber-mode
+    one asked from another thread than its own, whose socket isn't touched
+    (`ConnectionPool` keeps fiber-mode connections per thread, so it never
+    asks so).
+
+    Throws: other exceptions than `DbException` (an interrupted vibe.d task);
+    the connection is then closed, since the check may have been cut short.
+    +/
+    bool idleConnectionAlive() @safe
+    {
+        import dbwire.exception : DbException;
+
+        if (state != State.ready || !onOwnerThread)
+            return false; // nothing to check, or not ours to touch (another thread's socket)
+        bool sent;
+        {
+            scope (failure)
+                close(); // e.g. an interrupted vibe.d task: the probe may have been cut short
+            try
+                sent = transport.dataAvailable();
+            catch (DbException e)
+                sent = true; // a broken stream: as gone as a closed one
+        }
+        if (!sent)
+            return true;
+        close();
+        return false;
     }
 
     /// Checks that the server answers.
@@ -1980,6 +2017,9 @@ version (unittest)
     {
         MockTransport mock;
         void delegate() @safe duringWrite;
+        bool ended; // dataAvailable reports the end of the stream (the mock has no end)
+        bool broken; // dataAvailable throws, as for a failed socket
+        bool interrupted; // dataAvailable throws another exception, as vibe.d's InterruptException
 
         this() @safe
         {
@@ -2004,7 +2044,11 @@ version (unittest)
 
         override bool dataAvailable() @safe
         {
-            return mock.dataAvailable;
+            if (broken)
+                throw new ConnectionException("Socket check failed: test");
+            if (interrupted)
+                throw new Exception("interrupted");
+            return ended || mock.dataAvailable;
         }
 
         override void close() @safe nothrow
@@ -2039,6 +2083,37 @@ version (unittest)
         options.transportFactory = &factory;
         return new Connection(options);
     }
+}
+
+// The pool's idle check (dbwire's IdleCheck): nothing from the server, alive; anything (the server never sends
+// unasked) closes the connection and gives false (#87)
+@safe unittest
+{
+    auto t = new WriteHook;
+    auto conn = loggedIn(t, t.mock);
+    assert(conn.idleConnectionAlive());
+    assert(conn.idleConnectionAlive()); // checking consumed nothing
+    t.mock.feed([PacketType.tabularResult]);
+    assert(!conn.idleConnectionAlive() && !conn.isOpen);
+    assert(!conn.idleConnectionAlive()); // closed: still false
+
+    // the end of the stream (a KILL), and a failed socket check
+    foreach (ended; [true, false])
+    {
+        auto u = new WriteHook;
+        auto c = loggedIn(u, u.mock);
+        u.ended = ended;
+        u.broken = !ended;
+        assert(!c.idleConnectionAlive() && !c.isOpen);
+    }
+
+    // another exception (an interrupt) closes the connection and passes
+    import std.exception : collectException;
+
+    auto v = new WriteHook;
+    auto d = loggedIn(v, v.mock);
+    v.interrupted = true;
+    assert(collectException(d.idleConnectionAlive()) !is null && !d.isOpen);
 }
 
 // A cancel while the request is being written is sent after its last packet, not inside it
