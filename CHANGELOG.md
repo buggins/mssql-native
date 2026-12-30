@@ -6,6 +6,8 @@ All notable changes to mssql-native are documented here. The format follows
 
 ## Unreleased
 
+## 0.5.1 — 2026-12-30
+
 ### Fixed
 
 - `getVariant` gave a `bigint` as `const(long)` and a `float` as `const(double)`, so that `get!long` and `get!double`
