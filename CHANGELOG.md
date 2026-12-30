@@ -6,6 +6,11 @@ All notable changes to mssql-native are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- `getVariant` gave a `bigint` as `const(long)` and a `float` as `const(double)`, so that `get!long` and `get!double`
+  failed on the `Variant` (#93). They are a `long` and a `double` now.
+
 ## 0.5.0 — 2026-12-30
 
 dbwire 1.0, with two security fixes, so upgrading is recommended. A minor

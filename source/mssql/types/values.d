@@ -388,7 +388,26 @@ would hide a `@system` postblit, copy constructor or destructor of `T`).
 package(mssql) Variant makeVariant(T)(T value) @trusted
         if (!hasElaborateCopyConstructor!T && !hasElaborateDestructor!T)
 {
-    return Variant(value);
+    import std.traits : Unqual;
+
+    // a Variant of a const(long) doesn't convert to long
+    Unqual!T copy = value;
+    return Variant(copy);
+}
+
+unittest
+{
+    // the types that getVariant promises, without const (#93)
+    import mssql.types.typeinfo : ValueFormat;
+
+    const bigint = TypeInfo(TdsType.intN, ValueFormat.byteLength, 8);
+    const(ubyte)[] bytes = [42, 0, 0, 0, 0, 0, 0, 0];
+    const v = variantValue(bigint, bytes);
+    assert(v.type == typeid(long) && v.get!long == 42);
+    const real8 = TypeInfo(TdsType.floatN, ValueFormat.byteLength, 8);
+    bytes = [0, 0, 0, 0, 0, 0, 0xF8, 0x3F];
+    const d = variantValue(real8, bytes);
+    assert(d.type == typeid(double) && d.get!double == 1.5);
 }
 
 /// `char`/`varchar` text in the code page of the column collation.
